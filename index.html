@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Demon Chase: Auto Ads</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #000; touch-action: none; font-family: 'Segoe UI', sans-serif; }
+        
+        /* UI LAYOUT */
+        #ui-layer { position: absolute; width: 100%; height: 100%; pointer-events: none; user-select: none; z-index: 10; }
+        
+        #hud { display: none; padding: 20px; }
+        #score-display { font-size: 32px; font-weight: 900; color: white; text-shadow: 2px 2px 4px rgba(0,0,0,0.8); }
+        #coins-display { font-size: 26px; font-weight: bold; color: #FFD700; text-shadow: 2px 2px 4px rgba(0,0,0,0.8); margin-top: 5px; letter-spacing: 1px;}
+
+        /* SCREENS */
+        .screen { 
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%; 
+            display: flex; flex-direction: column; justify-content: center; align-items: center; 
+            color: white; pointer-events: auto;
+            z-index: 20;
+        }
+
+        #loading-screen { background: #050510; z-index: 30; }
+
+        #main-menu { 
+            display: none; 
+            background: linear-gradient(rgba(0,0,0,0.5), rgba(0,0,0,0.9)), url('https://img.freepik.com/free-photo/view-apocalyptic-dark-fantasy-landscape_23-2151034442.jpg?t=st=1725550000~exp=1725553600~hmac=a1b2c3d4');
+            background-size: cover; background-position: center;
+        }
+        
+        h1 { font-size: 55px; margin: 0 0 15px 0; text-transform: uppercase; letter-spacing: 4px; color: #ff3d00; text-shadow: 0 0 25px #000; text-align: center; font-style: italic; border-bottom: 3px solid #ff3d00; padding-bottom: 10px;}
+        
+        .stat-box { background: rgba(0, 0, 0, 0.8); padding: 25px 50px; border-radius: 15px; border: 1px solid rgba(255,255,255,0.15); margin-bottom: 20px; text-align: center; box-shadow: 0 10px 30px rgba(0,0,0,0.8); backdrop-filter: blur(5px); }
+        
+        .btn {
+            background: linear-gradient(135deg, #d84315, #bf360c);
+            border: 2px solid #ff5722; padding: 15px 50px; font-size: 22px; color: white;
+            font-weight: 800; border-radius: 50px; cursor: pointer;
+            box-shadow: 0 0 30px rgba(255, 87, 34, 0.8);
+            transition: transform 0.1s, box-shadow 0.1s; text-transform: uppercase; margin: 10px;
+        }
+        .btn:active { transform: scale(0.95); box-shadow: 0 0 10px rgba(255, 87, 34, 0.6); }
+
+        .btn-green { background: linear-gradient(135deg, #2e7d32, #1b5e20); border-color: #4caf50; }
+        .btn-blue { background: linear-gradient(135deg, #0277bd, #01579b); border-color: #03a9f4; }
+
+        #game-over-screen { background: rgba(0,0,0,0.95); display: none; }
+
+        #controls-hint { position: absolute; bottom: 40px; width: 100%; text-align: center; color: rgba(255,255,255,0.8); font-size: 16px; text-transform: uppercase; letter-spacing: 2px; text-shadow: 1px 1px 2px black;}
+    </style>
+    
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.157.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.157.0/examples/jsm/"
+            }
+        }
+    </script>
+    <script src="https://api.adsgram.ai/animations/adsgram.js"></script>
+</head>
+<body>
+
+    <div id="loading-screen" class="screen">
+        <h2 style="letter-spacing: 2px;">LOADING WORLD...</h2>
+    </div>
+
+    <div id="main-menu" class="screen">
+        <h1>DEMON CHASE</h1>
+        <div class="stat-box">
+            <div style="font-size: 14px; color: #aaa; margin-bottom: 5px; text-transform: uppercase;">Total Fortune</div>
+            <div style="font-size: 40px; color: gold;">COINS: <span id="menu-balance">0</span></div>
+        </div>
+        <button class="btn" id="start-btn">RUN FOR LIFE</button>
+        <button class="btn btn-green" id="ad-coins-btn">📺 FREE 500 COINS</button>
+    </div>
+
+    <div id="ui-layer">
+        <div id="hud">
+            <div id="score-display">0m</div>
+            <div id="coins-display">COINS: 0</div>
+        </div>
+        <div id="controls-hint">Swipe Up to Jump • Swipe Left/Right to Move</div>
+    </div>
+
+    <div id="game-over-screen" class="screen">
+        <h1 style="color: #ff0000; font-size: 60px; border:none;">SLAUGHTERED</h1>
+        <div class="stat-box">
+            <div>Distance: <span id="go-score">0</span>m</div>
+            <div style="color: gold; margin-top: 10px; font-size: 24px;">COINS COLLECTED: <span id="go-coins">0</span></div>
+        </div>
+        
+        <button class="btn btn-blue" id="revive-btn">❤️ REVIVE (Watch Ad)</button>
+        
+        <button class="btn" id="restart-btn">TRY AGAIN</button>
+        <button class="btn" id="home-btn" style="margin-top:10px; background: #333; border-color: #555; font-size: 16px; padding: 12px 40px; box-shadow: none;">MAIN MENU</button>
+    </div>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+        // --- ADSGRAM CONFIGURATION ---
+        const REWARD_BLOCK_ID = "0"; // YOUR REWARD ID
+        const INTERSTITIAL_BLOCK_ID = "0"; // YOUR INTERSTITIAL ID
+
+        // --- GAME CONSTANTS ---
+        const GRAVITY = -0.009; 
+        const JUMP_FORCE = 0.30; 
+        const START_SPEED = 0.28;
+        const MAX_SPEED = 0.95;
+        const HITBOX_HEIGHT_SOLID = 0.6; 
+        const HITBOX_HEIGHT_WATER = 0.2; 
+        
+        // --- VARIABLES ---
+        let scene, camera, renderer;
+        let player, demon, mixer, demonMixer;
+        let clock = new THREE.Clock();
+        let isGameRunning = false;
+        
+        let obstacles = [], coins = [], sceneryElements = [], ambientAnimals = [];
+        let rainSystem, dustSystem; 
+        let isRaining = false;
+        let skyMesh;
+        
+        let distanceScore = 0;
+        let runCoins = 0;
+        let totalWallet = Number(localStorage.getItem('jungleWallet')) || 0;
+        let gameSpeed = START_SPEED;
+        
+        const PATH_WIDTH = 8;
+        let lanePositions = [-2.5, 0, 2.5]; 
+        let currentLane = 1;
+        let playerVelocityY = 0;
+        let isJumping = false;
+        const GROUND_LEVEL = 0;
+        let nextSpawnDistance = 0;
+        
+        // Timer for Auto Ad
+        let autoAdTimeout; 
+
+        // Assets
+        let coinGeo, coinMat, rockGeo, rockMat, logGeo, logMat, waterGeo, waterMat;
+        let trunkGeo, leavesGeo, pineTrunkGeo, pineLeavesGeo, bushGeo, trunkMat, leavesMat, pineLeavesMat, bushMat, animalMat;
+        
+        const MODEL_URL = 'https://threejs.org/examples/models/gltf/Soldier.glb';
+
+        // --- AD FUNCTIONS ---
+        
+        async function showRewardAd(rewardType) {
+            clearTimeout(autoAdTimeout); // Cancel auto ad if user clicks manually
+            
+            if (!window.Adsgram) {
+                if(rewardType === 'COINS') grantCoins();
+                if(rewardType === 'REVIVE') reviveGame();
+                return;
+            }
+            
+            const AdController = window.Adsgram.init({ blockId: REWARD_BLOCK_ID });
+            AdController.show().then((result) => {
+                if (rewardType === 'COINS') grantCoins();
+                if (rewardType === 'REVIVE') reviveGame();
+            }).catch((result) => {
+                // Ad failed
+            });
+        }
+
+        async function showInterstitialAd(callback) {
+             clearTimeout(autoAdTimeout); // Cancel auto ad
+             
+             if (!window.Adsgram) { if(callback) callback(); return; }
+             
+             const AdController = window.Adsgram.init({ blockId: INTERSTITIAL_BLOCK_ID });
+             AdController.show().then(() => {
+                 if(callback) callback();
+             }).catch(() => {
+                 if(callback) callback();
+             });
+        }
+
+        function grantCoins() {
+            totalWallet += 500;
+            localStorage.setItem('jungleWallet', totalWallet);
+            updateMenuBalance();
+            alert("500 Coins Received!");
+        }
+
+        function reviveGame() {
+            clearTimeout(autoAdTimeout); // Stop auto ad trigger
+            
+            document.getElementById('game-over-screen').style.display = 'none';
+            document.getElementById('hud').style.display = 'block';
+            
+            isGameRunning = true;
+            
+            // Clear obstacles immediately in front
+            obstacles.forEach(o => { if(o.position.z > -60) scene.remove(o); });
+            obstacles = obstacles.filter(o => o.position.z <= -60);
+            
+            player.position.set(lanePositions[currentLane], 0, 0);
+            demon.position.set(lanePositions[currentLane], 0, 2); 
+            
+            if(mixer) mixer.clipAction(player.animations[0]).play();
+        }
+
+        function init() {
+            scene = new THREE.Scene();
+            scene.fog = new THREE.Fog(0x88ccee, 20, 120); 
+
+            camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.set(0, 6, 12); 
+            camera.lookAt(0, 2, -10);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2)); 
+            renderer.outputColorSpace = THREE.SRGBColorSpace; 
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            document.body.appendChild(renderer.domElement);
+
+            const hemiLight = new THREE.HemisphereLight(0x87CEEB, 0x3e2723, 1.0);
+            scene.add(hemiLight);
+
+            const sunLight = new THREE.DirectionalLight(0xffdf90, 2.0); 
+            sunLight.position.set(20, 50, 20);
+            sunLight.castShadow = true;
+            sunLight.shadow.mapSize.set(2048, 2048); 
+            scene.add(sunLight);
+
+            createMaterials();
+            createRealisticSky();
+            createEnvironment();
+            createRain();
+            createDust(); 
+            
+            loadModels();
+            setupInputs();
+
+            // LISTENERS
+            document.getElementById('start-btn').addEventListener('click', startGame);
+            document.getElementById('ad-coins-btn').addEventListener('click', () => showRewardAd('COINS'));
+            document.getElementById('revive-btn').addEventListener('click', () => showRewardAd('REVIVE'));
+            
+            document.getElementById('restart-btn').addEventListener('click', () => {
+                showInterstitialAd(startGame);
+            });
+            document.getElementById('home-btn').addEventListener('click', () => {
+                showInterstitialAd(showMainMenu);
+            });
+
+            window.addEventListener('resize', onWindowResize);
+            updateMenuBalance();
+
+            setInterval(() => {
+                if(isGameRunning && Math.random() > 0.8) toggleRain();
+            }, 12000);
+        }
+
+        // --- ASSETS ---
+        function createMaterials() {
+            coinGeo = new THREE.TorusGeometry(0.5, 0.15, 8, 16);
+            coinMat = new THREE.MeshStandardMaterial({ color: 0xffd700, metalness: 1.0, roughness: 0.2, emissive: 0x222200 });
+            rockGeo = new THREE.DodecahedronGeometry(1.2, 0);
+            rockMat = new THREE.MeshStandardMaterial({ color: 0x555555, roughness: 0.8 });
+            logGeo = new THREE.CylinderGeometry(0.6, 0.6, 4, 8);
+            logMat = new THREE.MeshStandardMaterial({ color: 0x5c4033, roughness: 1.0 });
+            waterGeo = new THREE.PlaneGeometry(3, 8);
+            waterMat = new THREE.MeshStandardMaterial({ color: 0x0066cc, roughness: 0.0, metalness: 0.5, transparent: true, opacity: 0.8 });
+            trunkMat = new THREE.MeshStandardMaterial({ color: 0x3e2723 });
+            leavesMat = new THREE.MeshStandardMaterial({ color: 0x1b5e20 });
+            pineLeavesMat = new THREE.MeshStandardMaterial({ color: 0x0d4600, flatShading: true });
+            bushMat = new THREE.MeshStandardMaterial({ color: 0x336600, flatShading: true });
+            animalMat = new THREE.MeshStandardMaterial({ color: 0x8B4513, roughness: 1 });
+            trunkGeo = new THREE.CylinderGeometry(0.4, 0.6, 6, 6);
+            leavesGeo = new THREE.IcosahedronGeometry(2.5, 0);
+            pineTrunkGeo = new THREE.CylinderGeometry(0.2, 0.4, 8, 6);
+            pineLeavesGeo = new THREE.ConeGeometry(3, 10, 8);
+            bushGeo = new THREE.DodecahedronGeometry(1.5, 0);
+        }
+
+        function createEnvironment() {
+            const path = new THREE.Mesh(new THREE.PlaneGeometry(PATH_WIDTH, 2000), new THREE.MeshStandardMaterial({ color: 0x3e2723, roughness: 1 }));
+            path.rotation.x = -Math.PI / 2; path.position.z = -500; path.receiveShadow = true; scene.add(path);
+            const grass = new THREE.Mesh(new THREE.PlaneGeometry(600, 2000), new THREE.MeshStandardMaterial({ color: 0x2e7d32, roughness: 1 }));
+            grass.rotation.x = -Math.PI / 2; grass.position.set(0, -0.1, -500); grass.receiveShadow = true; scene.add(grass);
+            for(let i=0; i<150; i++) spawnScenery();
+            for(let i=0; i<5; i++) spawnAmbientAnimal();
+        }
+
+        function createRealisticSky() {
+            const vertexShader = `varying vec3 vWorldPosition; void main() { vec4 worldPosition = modelMatrix * vec4( position, 1.0 ); vWorldPosition = worldPosition.xyz; gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 ); }`;
+            const fragmentShader = `uniform vec3 topColor; uniform vec3 bottomColor; uniform float offset; uniform float exponent; varying vec3 vWorldPosition; void main() { float h = normalize( vWorldPosition + offset ).y; gl_FragColor = vec4( mix( bottomColor, topColor, max( pow( max( h , 0.0), exponent ), 0.0 ) ), 1.0 ); }`;
+            const uniforms = { topColor: { value: new THREE.Color(0x0077ff) }, bottomColor: { value: new THREE.Color(0xffffff) }, offset: { value: 33 }, exponent: { value: 0.6 } };
+            const skyGeo = new THREE.SphereGeometry(500, 32, 15);
+            const skyMat = new THREE.ShaderMaterial({ vertexShader, fragmentShader, uniforms, side: THREE.BackSide });
+            skyMesh = new THREE.Mesh(skyGeo, skyMat); scene.add(skyMesh);
+        }
+
+        function createDust() {
+            const dustGeo = new THREE.BufferGeometry(); const count = 1000; const positions = new Float32Array(count * 3);
+            for(let i=0; i<count*3; i+=3) { positions[i] = (Math.random()-0.5)*100; positions[i+1] = Math.random()*40; positions[i+2] = (Math.random()-0.5)*100; }
+            dustGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+            const dustMat = new THREE.PointsMaterial({ color: 0xffffff, size: 0.1, transparent: true, opacity: 0.6 });
+            dustSystem = new THREE.Points(dustGeo, dustMat); scene.add(dustSystem);
+        }
+        
+        function createRain() {
+            const rainGeo = new THREE.BufferGeometry(); const positions = new Float32Array(3000 * 3);
+            for(let i=0; i<3000*3; i+=3) { positions[i] = (Math.random()-0.5)*100; positions[i+1] = Math.random()*80; positions[i+2] = (Math.random()-0.5)*80; }
+            rainGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+            const rainMat = new THREE.PointsMaterial({ color: 0xaaaaaa, size: 0.15, transparent: true });
+            rainSystem = new THREE.Points(rainGeo, rainMat); rainSystem.visible = false; scene.add(rainSystem);
+        }
+
+        function toggleRain() {
+            isRaining = !isRaining; rainSystem.visible = isRaining;
+            if(isRaining) {
+                skyMesh.material.uniforms.topColor.value.setHex(0x111111); skyMesh.material.uniforms.bottomColor.value.setHex(0x333333);
+                scene.fog.color.setHex(0x333333); scene.fog.density = 0.04;
+            } else {
+                skyMesh.material.uniforms.topColor.value.setHex(0x0077ff); skyMesh.material.uniforms.bottomColor.value.setHex(0xffffff);
+                scene.fog.color.setHex(0x88ccee); scene.fog.density = 0.0; scene.fog.near = 20; scene.fog.far = 100;
+            }
+        }
+
+        function loadModels() {
+            const loader = new GLTFLoader();
+            loader.load(MODEL_URL, (gltf) => {
+                player = gltf.scene; player.scale.set(2, 2, 2); 
+                player.traverse(c => { if(c.isMesh) c.castShadow = true; }); scene.add(player);
+
+                demon = player.clone(); demon.position.set(0, 0, 2); demon.scale.set(2.2, 2.2, 2.2); 
+                demon.traverse(c => { if(c.isMesh) { c.material = c.material.clone(); c.material.color.setHex(0x550000); c.material.emissive.setHex(0x440000); } });
+                scene.add(demon);
+
+                const runClip = THREE.AnimationClip.findByName(gltf.animations, 'Run');
+                if (runClip) {
+                    mixer = new THREE.AnimationMixer(player); mixer.clipAction(runClip).play();
+                    demonMixer = new THREE.AnimationMixer(demon); demonMixer.clipAction(runClip).play();
+                }
+                document.getElementById('loading-screen').style.display = 'none';
+                showMainMenu(); animate();
+            });
+        }
+
+        // --- GAME LOGIC ---
+        function showMainMenu() { 
+            clearTimeout(autoAdTimeout);
+            isGameRunning = false; document.getElementById('main-menu').style.display = 'flex'; document.getElementById('game-over-screen').style.display = 'none'; document.getElementById('hud').style.display = 'none'; updateMenuBalance(); resetGame(); 
+        }
+        function startGame() { 
+            clearTimeout(autoAdTimeout);
+            document.getElementById('main-menu').style.display = 'none'; document.getElementById('game-over-screen').style.display = 'none'; document.getElementById('hud').style.display = 'block'; resetGame(); isGameRunning = true; spawnObstacle(-80); spawnObstacle(-160); 
+        }
+        function resetGame() { distanceScore = 0; runCoins = 0; gameSpeed = START_SPEED; currentLane = 1; nextSpawnDistance = 0; playerVelocityY = 0; isJumping = false; if(player) player.position.set(0, 0, 0); if(demon) demon.position.set(0, 0, 2); obstacles.forEach(o => scene.remove(o)); obstacles = []; coins.forEach(c => scene.remove(c)); coins = []; updateHUD(); }
+        
+        function gameOver() { 
+            isGameRunning = false; 
+            totalWallet += Number(runCoins); 
+            localStorage.setItem('jungleWallet', totalWallet); 
+            document.getElementById('hud').style.display = 'none'; 
+            document.getElementById('game-over-screen').style.display = 'flex'; 
+            document.getElementById('go-score').innerText = Math.floor(distanceScore); 
+            document.getElementById('go-coins').innerText = runCoins; 
+            document.getElementById('revive-btn').style.display = 'inline-block';
+            
+            // --- AUTO PLAY AD AFTER 4 SECONDS ---
+            autoAdTimeout = setTimeout(() => {
+                showInterstitialAd(); 
+            }, 4000);
+        }
+
+        function handleSpawning() { if (distanceScore > nextSpawnDistance) { spawnObstacle(-150); nextSpawnDistance = distanceScore + (50 + Math.random() * 30); if (Math.random() > 0.4) spawnCoin(-140); } }
+        
+        function spawnScenery() {
+            let group; const type = Math.random();
+            if(type < 0.5) { group = new THREE.Group(); const trunk = new THREE.Mesh(trunkGeo, trunkMat); trunk.position.y = 3; trunk.castShadow = true; group.add(trunk); const leaves = new THREE.Mesh(leavesGeo, leavesMat); leaves.position.y = 6; leaves.castShadow = true; group.add(leaves); } 
+            else if (type < 0.8) { group = new THREE.Group(); const trunk = new THREE.Mesh(pineTrunkGeo, trunkMat); trunk.position.y = 4; trunk.castShadow = true; group.add(trunk); const leaves = new THREE.Mesh(pineLeavesGeo, pineLeavesMat); leaves.position.y = 8; leaves.castShadow = true; group.add(leaves); } 
+            else { group = new THREE.Mesh(bushGeo, bushMat); group.position.y = 0.8; group.castShadow = true; }
+            const side = Math.random() > 0.5 ? 1 : -1; const dist = type < 0.8 ? (8 + Math.random()*30) : (5 + Math.random()*5); group.position.set(dist * side, 0, -Math.random()*400); const s = 0.7 + Math.random()*0.6; group.scale.set(s,s,s); if(type < 0.8) group.rotation.y = Math.random()*Math.PI; scene.add(group); sceneryElements.push(group);
+        }
+
+        function createProceduralAnimal() { const group = new THREE.Group(); const body = new THREE.Mesh(new THREE.BoxGeometry(3, 1.5, 4), animalMat); body.position.y = 2; body.castShadow = true; group.add(body); const head = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.5, 2), animalMat); head.position.set(0, 2.5, 2.5); head.castShadow = true; group.add(head); return group; }
+        function spawnAmbientAnimal() { const animal = createProceduralAnimal(); const side = Math.random() > 0.5 ? 1 : -1; animal.position.set((15 + Math.random() * 20) * side, 0, -300 - Math.random() * 200); animal.rotation.y = side > 0 ? Math.PI : 0; scene.add(animal); ambientAnimals.push(animal); }
+
+        function spawnObstacle(z) { let obs; const lane = Math.floor(Math.random() * 3); const type = Math.random(); const x = lanePositions[lane]; if(type < 0.33) { obs = new THREE.Mesh(rockGeo, rockMat); obs.userData = { type: 'solid', h: HITBOX_HEIGHT_SOLID }; obs.position.set(x, 1, z); } else if (type < 0.66) { obs = new THREE.Mesh(logGeo, logMat); obs.userData = { type: 'solid', h: HITBOX_HEIGHT_SOLID }; obs.position.set(x, 0.6, z); obs.rotation.z = Math.PI / 2; } else { obs = new THREE.Mesh(waterGeo, waterMat); obs.userData = { type: 'water', h: HITBOX_HEIGHT_WATER }; obs.position.set(x, 0.05, z); obs.rotation.x = -Math.PI/2; } obs.castShadow = true; obs.receiveShadow = true; scene.add(obs); obstacles.push(obs); }
+        function spawnCoin(z) { const c = new THREE.Mesh(coinGeo, coinMat); const lane = Math.floor(Math.random()*3); c.position.set(lanePositions[lane], Math.random()>0.7?2.5:1, z); c.castShadow = true; scene.add(c); coins.push(c); }
+        function updateMenuBalance() { const val = isNaN(totalWallet) ? 0 : totalWallet; document.getElementById('menu-balance').innerText = val; }
+        function updateHUD() { document.getElementById('score-display').innerText = Math.floor(distanceScore) + "m"; document.getElementById('coins-display').innerText = "COINS: " + runCoins; }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            let delta = Math.min(clock.getDelta(), 0.1);
+            if (mixer) mixer.update(delta); if (demonMixer) demonMixer.update(delta);
+
+            if(isRaining && rainSystem) { const pos = rainSystem.geometry.attributes.position.array; for(let i=1; i<pos.length; i+=3) { pos[i] -= 25 * delta; if(pos[i] < 0) pos[i] = 60; } rainSystem.geometry.attributes.position.needsUpdate = true; if(player) rainSystem.position.set(player.position.x, 0, player.position.z); }
+            if(dustSystem) { const dPos = dustSystem.geometry.attributes.position.array; for(let i=1; i<dPos.length; i+=3) { dPos[i] -= 2 * delta; if(dPos[i] < 0) dPos[i] = 40; } dustSystem.geometry.attributes.position.needsUpdate = true; if(player) dustSystem.position.set(player.position.x, 0, player.position.z); }
+
+            if (isGameRunning && player) {
+                if(gameSpeed < MAX_SPEED) gameSpeed += 0.005 * delta;
+                player.position.x = THREE.MathUtils.lerp(player.position.x, lanePositions[currentLane], delta * 15);
+                playerVelocityY += GRAVITY; player.position.y += playerVelocityY;
+                if(player.position.y < GROUND_LEVEL) { player.position.y = GROUND_LEVEL; playerVelocityY = 0; isJumping = false; }
+                demon.position.x = THREE.MathUtils.lerp(demon.position.x, player.position.x, delta * 4); demon.position.z = player.position.z + 2; 
+
+                distanceScore += gameSpeed * 50 * delta; handleSpawning(); updateHUD();
+
+                [obstacles, coins].forEach(arr => { for(let i=arr.length-1; i>=0; i--) { let o = arr[i]; o.position.z += gameSpeed * 60 * delta; if (Math.abs(o.position.z - player.position.z) < 1.0 && Math.abs(o.position.x - player.position.x) < 0.8) { if(arr === coins) { runCoins++; scene.remove(o); arr.splice(i,1); } else { if(o.userData.type === 'solid' && player.position.y < o.userData.h) gameOver(); if(o.userData.type === 'water' && player.position.y < o.userData.h) gameOver(); } } else if(o.position.z > 10) { scene.remove(o); arr.splice(i, 1); } } });
+                sceneryElements.forEach(s => { s.position.z += gameSpeed * 60 * delta; if(s.position.z > 20) { scene.remove(s); sceneryElements.splice(sceneryElements.indexOf(s), 1); spawnScenery(); } });
+                ambientAnimals.forEach(a => { a.position.z += gameSpeed * 60 * delta; if(a.position.z > 20) { scene.remove(a); ambientAnimals.splice(ambientAnimals.indexOf(a), 1); spawnAmbientAnimal(); } });
+            }
+            renderer.render(scene, camera);
+        }
+
+        function setupInputs() {
+            document.addEventListener('keydown', e => { if(!isGameRunning) return; if((e.key === 'ArrowUp' || e.key === ' ') && !isJumping) { playerVelocityY = JUMP_FORCE; isJumping = true; } if(e.key === 'ArrowLeft' && currentLane > 0) currentLane--; if(e.key === 'ArrowRight' && currentLane < 2) currentLane++; });
+            let sx, sy; document.addEventListener('touchstart', e => { sx=e.touches[0].clientX; sy=e.touches[0].clientY; }, {passive:false}); document.addEventListener('touchend', e => { if(!isGameRunning) return; let dx = sx - e.changedTouches[0].clientX; let dy = sy - e.changedTouches[0].clientY; if(Math.abs(dx) > Math.abs(dy)) { if(dx > 30 && currentLane > 0) currentLane--; if(dx < -30 && currentLane < 2) currentLane++; } else if(dy > 30 && !isJumping) { playerVelocityY = JUMP_FORCE; isJumping = true; } }, {passive:false});
+        }
+        function onWindowResize() { camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth, window.innerHeight); }
+        init();
+    </script>
+</body>
+</html>
